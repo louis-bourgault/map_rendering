@@ -1,3 +1,5 @@
+#ifndef DISPLAY_H
+#define DISPLAY_H
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -10,3 +12,5 @@ typedef struct {
 bool display_init(Display *display);
 void display_present(Display *display);
 void display_shutdown(Display *display);
+
+#endif

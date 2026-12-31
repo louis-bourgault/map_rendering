@@ -12,6 +12,7 @@ find_package(SDL3 REQUIRED)
 add_executable(${PROJECT_NAME}
     src/main.c
     src/display.c
+    src/shapes.c
 )
 
 target_link_libraries(map_rendering PRIVATE SDL3::SDL3)
