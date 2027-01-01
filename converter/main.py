@@ -1,4 +1,5 @@
 import osmium
+import random
 import math
 
 MAP_FILE = "/Users/louisb/Documents/code/map_rendering/converter/map.osm"
@@ -8,6 +9,10 @@ CHUNK_SIZE=256
 reader = osmium.io.Reader(MAP_FILE, osmium.osm.osm_entity_bits.NOTHING)
 box = reader.header().box()
 reader.close()
+chunks = []
+min_x = 0
+min_y = 0
+all_coords = []
 
 def latlong_to_xy(lat, long):
     #web mercator projects latlong into ground coordinates in metres.
@@ -16,6 +21,40 @@ def latlong_to_xy(lat, long):
     r = 6_378_137.0 # approximate i think, idk how many decimal points we want. saved as a float
     return r * math.radians(long), r * math.log(math.tan((math.pi/4) + (math.radians(lat)/2)))
 
+def get_chunk_index(x, y):
+    xChunk = math.floor((x - left_boundary)/CHUNK_SIZE)
+    yChunk = math.floor((y - bottom_boundary)/CHUNK_SIZE)
+    return yChunk * x_chunks + xChunk
+
+if box.valid():
+    min_lon, min_lat = box.bottom_left.lon, box.bottom_left.lat
+    max_lon, max_lat = box.top_right.lon, box.top_right.lat
+
+    min_x, min_y = latlong_to_xy(min_lat, min_lon)
+    max_x, max_y = latlong_to_xy(max_lat, max_lon)
+
+    #all chunks start at multiples of 256 mercator metres
+    left_boundary = math.ceil(min_x/CHUNK_SIZE) * CHUNK_SIZE
+    top_boundary = math.ceil(max_y/CHUNK_SIZE) * CHUNK_SIZE
+    bottom_boundary = math.ceil(min_y/CHUNK_SIZE) * CHUNK_SIZE
+    right_boundary = math.ceil(max_x/CHUNK_SIZE) * CHUNK_SIZE
+
+    x_chunks = (right_boundary - left_boundary)//CHUNK_SIZE
+    y_chunks = (top_boundary - bottom_boundary)//CHUNK_SIZE # // means integer division
+
+    print("Box is from", min_lon, min_lat, "to ", max_lon, max_lat, "aka ", min_x, min_y, max_x, max_y, "in web mercator units.")
+    print("Area is ", x_chunks, "chunks wide and", y_chunks, "chunks tall, with a chunk size of", CHUNK_SIZE, "mercator metres")
+
+
+    for i in range(x_chunks * y_chunks):
+        chunk = {
+            "x": i%x_chunks * CHUNK_SIZE + left_boundary,
+            "y": math.floor(i/x_chunks) * CHUNK_SIZE + bottom_boundary,
+            "features": []
+        }
+        chunks.append(chunk)
+
+
 class OSMInspector(osmium.SimpleHandler):
     def __init__(self):
         super().__init__()
@@ -23,10 +62,12 @@ class OSMInspector(osmium.SimpleHandler):
         self.ways = 0
         self.relations = 0
         self.interesting_ways = 0
+        self.coords = 0
         self.int_ways = []
 
     def node(self, n):
         self.nodes += 1
+
 
     def way(self, w):
         self.ways += 1
@@ -51,6 +92,124 @@ class OSMInspector(osmium.SimpleHandler):
             "coords": coordinates,
         })
 
+        featureId = random.randint(0, (1 << 32) - 1)
+        color = random.randbytes(2)
+
+        currentChunkId = None
+        segment_coords = []
+
+        def flush_segment(chunk_id, pts):
+            if chunk_id is None or not (0 <= chunk_id < len(chunks)) or len(pts) < 2:
+                return
+            start_idx = len(all_coords)
+            all_coords.extend(pts)
+            self.coords = len(all_coords)
+            chunks[chunk_id]["features"].append({
+                "type": "W",
+                "start_or_x": start_idx,
+                "len_or_y": len(pts),
+                "color": color,
+            })
+
+        for i, coord in enumerate(coordinates):
+            thisChunkId = get_chunk_index(*coord)
+
+            if i == 0:
+                currentChunkId = thisChunkId
+                segment_coords = [coord]
+                continue
+
+            prev_coord = coordinates[i - 1]
+            prevChunkId = get_chunk_index(*prev_coord)
+
+            if prevChunkId == thisChunkId:
+                segment_coords.append(coord)
+                currentChunkId = thisChunkId
+                continue
+
+            p0 = prev_coord
+            p1 = coord
+            dx = p1[0] - p0[0]
+            dy = p1[1] - p0[1]
+
+            ts = []
+
+            if dx != 0.0:
+                x_grid_lines = [
+                    left_boundary + gx_i * CHUNK_SIZE
+                    for gx_i in range(x_chunks + 1)
+                    if min(p0[0], p1[0]) <= left_boundary + gx_i * CHUNK_SIZE <= max(p0[0], p1[0])
+                ]
+                for gx in x_grid_lines:
+                    t = (gx - p0[0]) / dx
+                    if 0.0 < t < 1.0:
+                        ts.append(t)
+
+            if dy != 0.0:
+                y_grid_lines = [
+                    bottom_boundary + gy_i * CHUNK_SIZE
+                    for gy_i in range(y_chunks + 1)
+                    if min(p0[1], p1[1]) <= bottom_boundary + gy_i * CHUNK_SIZE <= max(p0[1], p1[1])
+                ]
+                for gy in y_grid_lines:
+                    t = (gy - p0[1]) / dy
+                    if 0.0 < t < 1.0:
+                        ts.append(t)
+
+            ts = [0.0] + sorted(ts) + [1.0]
+            ts = [t for k, t in enumerate(ts) if k == 0 or abs(t - ts[k - 1]) > 1e-6]
+
+            chunk_slices = []
+            min_nodes_per_chunk = 2
+
+            for t_a, t_b in zip(ts[:-1], ts[1:]):
+                t_mid = 0.5 * (t_a + t_b)
+                mid_pt = (p0[0] + t_mid * dx, p0[1] + t_mid * dy)
+                slice_chunk_id = get_chunk_index(*mid_pt)
+
+                slice_pts = [
+                    (
+                        p0[0] + (t_a + (s / (min_nodes_per_chunk - 1)) * (t_b - t_a)) * dx,
+                        p0[1] + (t_a + (s / (min_nodes_per_chunk - 1)) * (t_b - t_a)) * dy,
+                    )
+                    for s in range(min_nodes_per_chunk)
+                ]
+
+                if chunk_slices and chunk_slices[-1][0] != slice_chunk_id:
+                    border_pt = slice_pts[0]
+                    chunk_slices[-1][1].append(border_pt)
+                    slice_pts.insert(0, border_pt)
+
+                chunk_slices.append([slice_chunk_id, slice_pts])
+
+            if chunk_slices:
+                first_chunk_id, first_pts = chunk_slices[0]
+                if first_chunk_id == currentChunkId:
+                    segment_coords.extend(first_pts[1:] if segment_coords else first_pts)
+                    flush_segment(currentChunkId, segment_coords)
+                    remaining_slices = chunk_slices[1:]
+                else:
+                    flush_segment(currentChunkId, segment_coords)
+                    remaining_slices = chunk_slices
+
+                for idx, (slice_chunk_id, slice_pts) in enumerate(remaining_slices):
+                    is_last = idx == len(remaining_slices) - 1
+                    if is_last:
+                        currentChunkId = slice_chunk_id
+                        segment_coords = slice_pts
+                    else:
+                        flush_segment(slice_chunk_id, slice_pts)
+                        currentChunkId = None
+                        segment_coords = []
+            else:
+                flush_segment(currentChunkId, segment_coords)
+                currentChunkId = thisChunkId
+                segment_coords = [coord]
+
+            print(coord)
+
+        flush_segment(currentChunkId, segment_coords)
+
         if self.interesting_ways <= 15:
             print(f"\nWay ID: {w.id}")
             print(f"Highway: {highway}")
@@ -67,28 +226,6 @@ inspector = OSMInspector()
 
 inspector.apply_file(MAP_FILE, locations=True)
 
-chunks = []
-
-if box.valid():
-    min_lon, min_lat = box.bottom_left.lon, box.bottom_left.lat
-    max_lon, max_lat = box.top_right.lon, box.top_right.lat
-
-    # Convert to your Web Mercator XY coordinates
-    min_x, min_y = latlong_to_xy(min_lat, min_lon)
-    max_x, max_y = latlong_to_xy(max_lat, max_lon)
-
-    #all chunks start at multiples of 256 mercator metres
-    left_boundary = math.ceil(min_x/CHUNK_SIZE) * CHUNK_SIZE
-    top_boundary = math.ceil(max_y/CHUNK_SIZE) * CHUNK_SIZE
-    bottom_boundary = math.ceil(min_y/CHUNK_SIZE) * CHUNK_SIZE
-    right_boundary = math.ceil(max_x/CHUNK_SIZE) * CHUNK_SIZE
-
-    x_chunks = (right_boundary - left_boundary)/CHUNK_SIZE
-    y_chunks = (top_boundary - bottom_boundary)/CHUNK_SIZE
-
-    print("Box is from", min_lon, min_lat, "to ", max_lon, max_lat, "aka ", min_x, min_y, max_x, max_y, "in web mercator units.")
-    print("Area is ", x_chunks, "chunks wide and", y_chunks, "chunks tall, with a chunk size of", CHUNK_SIZE, "mercator metres")
-    
 
 
 
@@ -98,4 +235,3 @@ print(f"Nodes: {inspector.nodes}")
 print(f"Ways: {inspector.ways}")
 print(f"Relations: {inspector.relations}")
 print(f"Interesting ways: {inspector.interesting_ways}")
-
