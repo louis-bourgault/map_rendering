@@ -2,6 +2,12 @@ import osmium
 import math
 
 MAP_FILE = "/Users/louisb/Documents/code/map_rendering/converter/map.osm"
+CHUNK_SIZE=256
+
+
+reader = osmium.io.Reader(MAP_FILE, osmium.osm.osm_entity_bits.NOTHING)
+box = reader.header().box()
+reader.close()
 
 def latlong_to_xy(lat, long):
     #web mercator projects latlong into ground coordinates in metres.
@@ -31,14 +37,19 @@ class OSMInspector(osmium.SimpleHandler):
         if not (highway or waterway or building):
             return
 
-        self.interesting_ways += 1
-        self.int_ways.append(w)
 
         coordinates = []
 
         for node in w.nodes:
             if node.location.valid():
                 coordinates.append(latlong_to_xy(node.lat, node.lon))
+
+        self.interesting_ways += 1
+        self.int_ways.append({
+            "id": w.id,
+            "type": highway or waterway or building,
+            "coords": coordinates,
+        })
 
         if self.interesting_ways <= 15:
             print(f"\nWay ID: {w.id}")
@@ -55,6 +66,30 @@ class OSMInspector(osmium.SimpleHandler):
 inspector = OSMInspector()
 
 inspector.apply_file(MAP_FILE, locations=True)
+
+chunks = []
+
+if box.valid():
+    min_lon, min_lat = box.bottom_left.lon, box.bottom_left.lat
+    max_lon, max_lat = box.top_right.lon, box.top_right.lat
+
+    # Convert to your Web Mercator XY coordinates
+    min_x, min_y = latlong_to_xy(min_lat, min_lon)
+    max_x, max_y = latlong_to_xy(max_lat, max_lon)
+
+    #all chunks start at multiples of 256 mercator metres
+    left_boundary = math.ceil(min_x/CHUNK_SIZE) * CHUNK_SIZE
+    top_boundary = math.ceil(max_y/CHUNK_SIZE) * CHUNK_SIZE
+    bottom_boundary = math.ceil(min_y/CHUNK_SIZE) * CHUNK_SIZE
+    right_boundary = math.ceil(max_x/CHUNK_SIZE) * CHUNK_SIZE
+
+    x_chunks = (right_boundary - left_boundary)/CHUNK_SIZE
+    y_chunks = (top_boundary - bottom_boundary)/CHUNK_SIZE
+
+    print("Box is from", min_lon, min_lat, "to ", max_lon, max_lat, "aka ", min_x, min_y, max_x, max_y, "in web mercator units.")
+    print("Area is ", x_chunks, "chunks wide and", y_chunks, "chunks tall, with a chunk size of", CHUNK_SIZE, "mercator metres")
+    
+
 
 
 
