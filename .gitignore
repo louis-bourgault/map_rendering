@@ -1,5 +1,12 @@
 /build
 *.env
 .vscode
+*.pyc
+
+# osm stuff
 *.osm
 *.osm.pbf
+
+# my custom output format
+*.map 
+

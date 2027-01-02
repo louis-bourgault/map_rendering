@@ -1,10 +1,13 @@
 import osmium
 import random
 import math
+import struct
+import os
 
 MAP_FILE = "/Users/louisb/Documents/code/map_rendering/converter/map.osm"
 CHUNK_SIZE=256
-
+CONVERTER_VERSION=1
+OUTPUT_FILE = "/Users/louisb/Documents/code/map_rendering/converter/output.map"
 
 reader = osmium.io.Reader(MAP_FILE, osmium.osm.osm_entity_bits.NOTHING)
 box = reader.header().box()
@@ -13,6 +16,11 @@ chunks = []
 min_x = 0
 min_y = 0
 all_coords = []
+left_boundary = 0
+bottom_boundary = 0
+x_chunks = 0
+y_chunks = 0
+num_chunks = 0
 
 def latlong_to_xy(lat, long):
     #web mercator projects latlong into ground coordinates in metres.
@@ -22,8 +30,12 @@ def latlong_to_xy(lat, long):
     return r * math.radians(long), r * math.log(math.tan((math.pi/4) + (math.radians(lat)/2)))
 
 def get_chunk_index(x, y):
-    xChunk = math.floor((x - left_boundary)/CHUNK_SIZE)
-    yChunk = math.floor((y - bottom_boundary)/CHUNK_SIZE)
+    if x_chunks <= 0 or y_chunks <= 0:
+        return None
+    xChunk = math.floor((x - left_boundary) / CHUNK_SIZE)
+    yChunk = math.floor((y - bottom_boundary) / CHUNK_SIZE)
+    if not (0 <= xChunk < x_chunks and 0 <= yChunk < y_chunks):
+        return None
     return yChunk * x_chunks + xChunk
 
 if box.valid():
@@ -41,6 +53,7 @@ if box.valid():
 
     x_chunks = (right_boundary - left_boundary)//CHUNK_SIZE
     y_chunks = (top_boundary - bottom_boundary)//CHUNK_SIZE # // means integer division
+    num_chunks = x_chunks * y_chunks
 
     print("Box is from", min_lon, min_lat, "to ", max_lon, max_lat, "aka ", min_x, min_y, max_x, max_y, "in web mercator units.")
     print("Area is ", x_chunks, "chunks wide and", y_chunks, "chunks tall, with a chunk size of", CHUNK_SIZE, "mercator metres")
@@ -86,28 +99,37 @@ class OSMInspector(osmium.SimpleHandler):
                 coordinates.append(latlong_to_xy(node.lat, node.lon))
 
         self.interesting_ways += 1
-        self.int_ways.append({
-            "id": w.id,
-            "type": highway or waterway or building,
-            "coords": coordinates,
-        })
-
         featureId = random.randint(0, (1 << 32) - 1)
         color = random.randbytes(2)
 
         currentChunkId = None
         segment_coords = []
+        # self.int_ways.append({
+        #     "id": w.id,
+        #     "type": highway or waterway or building,
+        #     "coords": coordinates,
+        # })
+
+        if len(coordinates) < 2:
+            return
+
+
 
         def flush_segment(chunk_id, pts):
             if chunk_id is None or not (0 <= chunk_id < len(chunks)) or len(pts) < 2:
                 return
+            deduped = [pts[0]]
+            for pt in pts[1:]:
+                if pt != deduped[-1]:
+                    deduped.append(pt)
             start_idx = len(all_coords)
-            all_coords.extend(pts)
+            all_coords.extend(deduped)
             self.coords = len(all_coords)
             chunks[chunk_id]["features"].append({
                 "type": "W",
+                "id": featureId,
                 "start_or_x": start_idx,
-                "len_or_y": len(pts),
+                "len_or_y": len(deduped),
                 "color": color,
             })
 
@@ -116,14 +138,15 @@ class OSMInspector(osmium.SimpleHandler):
 
             if i == 0:
                 currentChunkId = thisChunkId
-                segment_coords = [coord]
+                segment_coords = [coord] if thisChunkId is not None else []
                 continue
 
             prev_coord = coordinates[i - 1]
             prevChunkId = get_chunk_index(*prev_coord)
 
             if prevChunkId == thisChunkId:
-                segment_coords.append(coord)
+                if thisChunkId is not None:
+                    segment_coords.append(coord)
                 currentChunkId = thisChunkId
                 continue
 
@@ -135,26 +158,20 @@ class OSMInspector(osmium.SimpleHandler):
             ts = []
 
             if dx != 0.0:
-                x_grid_lines = [
-                    left_boundary + gx_i * CHUNK_SIZE
-                    for gx_i in range(x_chunks + 1)
-                    if min(p0[0], p1[0]) <= left_boundary + gx_i * CHUNK_SIZE <= max(p0[0], p1[0])
-                ]
-                for gx in x_grid_lines:
-                    t = (gx - p0[0]) / dx
-                    if 0.0 < t < 1.0:
-                        ts.append(t)
+                for gx_i in range(x_chunks + 1):
+                    gx = left_boundary + gx_i * CHUNK_SIZE
+                    if min(p0[0], p1[0]) <= gx <= max(p0[0], p1[0]):
+                        t = (gx - p0[0]) / dx
+                        if 0.0 < t < 1.0:
+                            ts.append(t)
 
             if dy != 0.0:
-                y_grid_lines = [
-                    bottom_boundary + gy_i * CHUNK_SIZE
-                    for gy_i in range(y_chunks + 1)
-                    if min(p0[1], p1[1]) <= bottom_boundary + gy_i * CHUNK_SIZE <= max(p0[1], p1[1])
-                ]
-                for gy in y_grid_lines:
-                    t = (gy - p0[1]) / dy
-                    if 0.0 < t < 1.0:
-                        ts.append(t)
+                for gy_i in range(y_chunks + 1):
+                    gy = bottom_boundary + gy_i * CHUNK_SIZE
+                    if min(p0[1], p1[1]) <= gy <= max(p0[1], p1[1]):
+                        t = (gy - p0[1]) / dy
+                        if 0.0 < t < 1.0:
+                            ts.append(t)
 
             ts = [0.0] + sorted(ts) + [1.0]
             ts = [t for k, t in enumerate(ts) if k == 0 or abs(t - ts[k - 1]) > 1e-6]
@@ -166,6 +183,8 @@ class OSMInspector(osmium.SimpleHandler):
                 t_mid = 0.5 * (t_a + t_b)
                 mid_pt = (p0[0] + t_mid * dx, p0[1] + t_mid * dy)
                 slice_chunk_id = get_chunk_index(*mid_pt)
+                if slice_chunk_id is None:
+                    continue
 
                 slice_pts = [
                     (
@@ -177,36 +196,37 @@ class OSMInspector(osmium.SimpleHandler):
 
                 if chunk_slices and chunk_slices[-1][0] != slice_chunk_id:
                     border_pt = slice_pts[0]
-                    chunk_slices[-1][1].append(border_pt)
-                    slice_pts.insert(0, border_pt)
+                    if chunk_slices[-1][1][-1] != border_pt:
+                        chunk_slices[-1][1].append(border_pt)
 
                 chunk_slices.append([slice_chunk_id, slice_pts])
 
             if chunk_slices:
                 first_chunk_id, first_pts = chunk_slices[0]
-                if first_chunk_id == currentChunkId:
+                if currentChunkId is not None and first_chunk_id == currentChunkId:
                     segment_coords.extend(first_pts[1:] if segment_coords else first_pts)
                     flush_segment(currentChunkId, segment_coords)
+                    segment_coords = []
                     remaining_slices = chunk_slices[1:]
                 else:
                     flush_segment(currentChunkId, segment_coords)
+                    segment_coords = []
                     remaining_slices = chunk_slices
 
                 for idx, (slice_chunk_id, slice_pts) in enumerate(remaining_slices):
                     is_last = idx == len(remaining_slices) - 1
                     if is_last:
                         currentChunkId = slice_chunk_id
-                        segment_coords = slice_pts
+                        segment_coords = list(slice_pts)
                     else:
                         flush_segment(slice_chunk_id, slice_pts)
-                        currentChunkId = None
-                        segment_coords = []
+                        
             else:
                 flush_segment(currentChunkId, segment_coords)
+                segment_coords = [coord] if thisChunkId is not None else []
                 currentChunkId = thisChunkId
-                segment_coords = [coord]
 
-            print(coord)
+            # print(coord)
 
         flush_segment(currentChunkId, segment_coords)
 
@@ -226,6 +246,79 @@ inspector = OSMInspector()
 
 inspector.apply_file(MAP_FILE, locations=True)
 
+for chunk in chunks:
+    print(f"\nChunk at ({chunk['x']}, {chunk['y']}) has {len(chunk['features'])} features.")
+    for feature in chunk['features']:
+        print(f"  Feature type: {feature['type']}, start_or_x: {feature['start_or_x']}, len_or_y: {feature['len_or_y']}, color: {feature['color']}")
+        coords = all_coords[feature['start_or_x']:feature['start_or_x'] + feature['len_or_y']]
+        print(f"    Coordinates: {coords}")
+    print("\n---\n")
+
+#NOTES:
+# so far, everything is in bottom left origin coordinates
+# i want to make it top left
+
+def merc_to_cm(merc):
+    #merc is from bottom left
+    # we want to convert it to centimetres from the top left of its specific chunk
+    chunk_x = math.floor((merc[0] - left_boundary) / CHUNK_SIZE)
+    chunk_y = math.floor((merc[1] - bottom_boundary) / CHUNK_SIZE)
+    chunk_origin_x = left_boundary + chunk_x * CHUNK_SIZE
+    chunk_origin_y = bottom_boundary + chunk_y * CHUNK_SIZE
+    local_x = merc[0] - chunk_origin_x
+    local_y = merc[1] - chunk_origin_y
+    # now local_x and local_y are in metres from the bottom left of the chunk
+    # convert to centimetres and flip y axis
+    local_x_cm = int(local_x * 100)
+    local_y_cm = int((CHUNK_SIZE - local_y) * 100)
+    return local_x_cm, local_y_cm
+
+# --- FROM README ----
+# File beginning for a download region: A fixed length header
+# - version: uint32 - file version. i know this doesn't have to be a uint32, but it puts the struct up to a clean 32 bytes total
+# - Top left x: int32 - mercator metres for all of these
+# - Top left y: int32
+# - Bottom right x: int32
+# - Bottom right y: int32
+# - chunks_offset: uint32
+# - features_offset: uint32 - the offset from the beginning of the file that the lists of features begin, in bytes
+# - points_offset: uint32 - offset from beginning of file for points list, in bytes
+
+all_features = []
+for chunk in chunks:
+    chunk["features_offset"] = len(all_features)
+    chunk["features_length"] = len(chunk["features"])
+    all_features.extend(chunk["features"])
+
+#manifest takes 32 bytes
+#each chunk takes 12 bytes
+#features take 16
+#coords take 4
+
+manifest_format = "<IiiiiIII" # little endian, uint32, int32, int32, int32, uint32, uint32, uint32
+manifest_bytes = struct.pack(manifest_format, CONVERTER_VERSION, left_boundary, top_boundary, right_boundary, bottom_boundary, 32, 32 + len(chunks) * 16, 32 + len(chunks) * 16 + 16 * len(all_features))
+
+f = open(OUTPUT_FILE, "wb")
+f.write(manifest_bytes)
+
+chunk_format = "<iiII" # little endian, int32, int32, uint32, uint32
+for chunk in chunks:
+    chunk_bytes = struct.pack(chunk_format, chunk["x"], chunk["y"], chunk["features_offset"], chunk["features_length"])
+    f.write(chunk_bytes)
+
+feature_format = "<IIIHBc" #little ending, uint32 (feature id), uint32 (start_or_x), uint32 (len_or_y), uint16 (color), uint8 (significance), type (character)
+
+for feature in all_features:
+    if feature["type"] == "N":
+        continue
+        # we dont deal with single nodes yet, once we do we'll need to call merc_to_cm on their coords
+    else:
+        feature_bytes = struct.pack(feature_format, feature["id"], feature["start_or_x"], feature["len_or_y"], int.from_bytes(feature["color"], "little"), 0, feature["type"].encode("ascii"))
+        f.write(feature_bytes)
+
+for coord in all_coords:
+    coord_bytes = struct.pack("<ii", *merc_to_cm(coord))
+    f.write(coord_bytes)
 
 
 
