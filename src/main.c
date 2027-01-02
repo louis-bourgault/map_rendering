@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include "shapes.h"
 #include <stdio.h>
+#include "render.h"
 
 
 int main() {
@@ -22,8 +23,14 @@ int main() {
     }
     
     while (running) {
-        buffer[(120*240) + 120] = 0xffc3;
-        draw_line(&display, 10, 10, 230, 230, 0xffc0);
+        map_t *map = map_init();
+        if (map == NULL) {
+            printf("Failed to initialize map\n");
+            return -1;
+        }
+        center_viewport_latlong(map, -33.971911, 116.122795, 300,300);
+        render_map(map, &display);
+        map_close(map);
         display_present(&display);
     }
 

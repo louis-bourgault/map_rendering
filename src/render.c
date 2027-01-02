@@ -1,11 +1,12 @@
 #include "render.h"
 #include <stdio.h>
 #include <math.h>
+#include "shapes.h"
 #define PI 3.14159265358979323846
 
 #define MAP_PATH "/Users/louisb/Documents/code/map_rendering/output.map"
 
-map_t* init() {
+map_t* map_init() {
     FILE *fptr = fopen(MAP_PATH, "rb");
 
     if (fptr == NULL) {
@@ -28,7 +29,7 @@ map_t* init() {
     return map;
 }
 
-int close(map_t *map) {
+int map_close(map_t *map) {
     if (map == NULL) {
         return -1;
     }
@@ -96,7 +97,7 @@ static int32_t floor_div_double(double a, double b) {
     return (int32_t)floor(a / b);
 }
 
-int render_screen(map_t *map, Display *display) {
+int render_map(map_t *map, Display *display) {
     if (map == NULL || display == NULL || map->file == NULL) {
         return -1;
     }

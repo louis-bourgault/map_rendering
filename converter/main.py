@@ -38,6 +38,22 @@ def get_chunk_index(x, y):
         return None
     return yChunk * x_chunks + xChunk
 
+def merc_to_cm(merc, chunk_id=None):
+    if chunk_id is None:
+        chunk_x = math.floor((merc[0] - left_boundary) / CHUNK_SIZE)
+        chunk_y = math.floor((top_boundary - merc[1]) / CHUNK_SIZE)
+    else:
+        chunk_y, chunk_x = divmod(chunk_id, x_chunks)
+    chunk_origin_x = left_boundary + chunk_x * CHUNK_SIZE
+    chunk_origin_y = top_boundary - chunk_y * CHUNK_SIZE
+
+    local_x = merc[0] - chunk_origin_x
+    local_y = chunk_origin_y - merc[1]
+
+    clamped_x_cm = max(0, min(round(local_x * 100), CHUNK_SIZE * 100))
+    clamped_y_cm = max(0, min(round(local_y * 100), CHUNK_SIZE * 100))
+    return clamped_x_cm, clamped_y_cm
+
 if box.valid():
     min_lon, min_lat = box.bottom_left.lon, box.bottom_left.lat
     max_lon, max_lat = box.top_right.lon, box.top_right.lat
@@ -122,10 +138,13 @@ class OSMInspector(osmium.SimpleHandler):
         def flush_segment(chunk_id, pts):
             if chunk_id is None or not (0 <= chunk_id < len(chunks)) or len(pts) < 2:
                 return
-            deduped = [pts[0]]
-            for pt in pts[1:]:
+            cm_pts = [merc_to_cm(pt, chunk_id) for pt in pts]
+            deduped = [cm_pts[0]]
+            for pt in cm_pts[1:]:
                 if pt != deduped[-1]:
                     deduped.append(pt)
+            if len(deduped) < 2:
+                return
             start_idx = len(all_coords)
             all_coords.extend(deduped)
             self.coords = len(all_coords)
@@ -262,19 +281,6 @@ for chunk in chunks:
 # so far, everything is in bottom left origin coordinates
 # i want to make it top left
 
-def merc_to_cm(merc):
-    chunk_x = math.floor((merc[0] - left_boundary) / CHUNK_SIZE)
-    chunk_y = math.floor((top_boundary - merc[1]) / CHUNK_SIZE)
-    chunk_origin_x = left_boundary + chunk_x * CHUNK_SIZE
-    chunk_origin_y = top_boundary - chunk_y * CHUNK_SIZE
-
-    local_x = merc[0] - chunk_origin_x
-    local_y = chunk_origin_y - merc[1] 
-
-    clamped_x_cm = max(0, min(int(local_x * 100), CHUNK_SIZE * 100))
-    clamped_y_cm = max(0, min(int(local_y * 100), CHUNK_SIZE * 100))
-    return clamped_x_cm, clamped_y_cm
-
 # --- FROM README ----
 # File beginning for a download region: A fixed length header
 # - version: uint32 - file version. i know this doesn't have to be a uint32, but it puts the struct up to a clean 32 bytes total
@@ -323,7 +329,7 @@ with open(OUTPUT_FILE, "wb") as f:
             f.write(feature_bytes)
 
     for coord in all_coords:
-        coord_bytes = struct.pack("<HH", *merc_to_cm(coord))
+        coord_bytes = struct.pack("<HH", *coord)
         f.write(coord_bytes)
 
 

@@ -54,7 +54,13 @@ typedef struct {
     int32_t br_y;
 } screen_bounds_t;
 
-map_t* init();
-int close(map_t *map);
+map_t* map_init();
+int map_close(map_t *map);
+int render_chunk(map_t *map, Display *display, screen_bounds_t screen_bounds, chunk_info_t *chunk_info);
+int render_map(map_t *map, Display *display);
+// double deg_to_rad(double deg);
+int center_viewport_latlong(map_t *map, double lat, double lon, int32_t viewport_width, int32_t viewport_height);
+int center_viewport_mercator(map_t *map, double merc_x, double merc_y, int32_t viewport_width, int32_t viewport_height);
+// int32_t floor_div_double(double a, double b);
 
 #endif
