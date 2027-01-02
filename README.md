@@ -38,6 +38,7 @@ A feature is either a complete feature, or a chunk segment of one. It contains
 
 - Feature_id (uint32) - 
 - offset/x (uint32) (if this is a node, this data will encode its x position, in centimetres, from the top left of the chunk it is within. If it's a way or polygon, this will be a file offset to where the list of points for this starts)
+  - POINT INDEX, not a byte offset
 - length/y (uint32) ditto above; if node, the y position in cm from chunk boundary. If way, this is the number of points to read from the offset
 - colour: uint16 (RGB565)
 - Type: "N", "W", or "A" (node, way or area, as represented in openstreetmap)

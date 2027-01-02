@@ -33,7 +33,7 @@ def get_chunk_index(x, y):
     if x_chunks <= 0 or y_chunks <= 0:
         return None
     xChunk = math.floor((x - left_boundary) / CHUNK_SIZE)
-    yChunk = math.floor((y - bottom_boundary) / CHUNK_SIZE)
+    yChunk = math.floor((top_boundary - y) / CHUNK_SIZE)
     if not (0 <= xChunk < x_chunks and 0 <= yChunk < y_chunks):
         return None
     return yChunk * x_chunks + xChunk
@@ -59,14 +59,18 @@ if box.valid():
     print("Area is ", x_chunks, "chunks wide and", y_chunks, "chunks tall, with a chunk size of", CHUNK_SIZE, "mercator metres")
 
 
-    for i in range(x_chunks * y_chunks):
-        chunk = {
-            "x": i%x_chunks * CHUNK_SIZE + left_boundary,
-            "y": math.floor(i/x_chunks) * CHUNK_SIZE + bottom_boundary,
-            "features": []
-        }
-        chunks.append(chunk)
-
+    for row in range(y_chunks - 1, -1, -1):
+        chunk_y = bottom_boundary + row * CHUNK_SIZE
+        for col in range(x_chunks):
+            chunk = {
+                "x": left_boundary + col * CHUNK_SIZE,
+                "y": chunk_y,
+                "features": [],
+            }
+            chunks.append(chunk)
+else:
+    print("theres a prob with bounding box")
+    exit(1)
 
 class OSMInspector(osmium.SimpleHandler):
     def __init__(self):
@@ -259,19 +263,17 @@ for chunk in chunks:
 # i want to make it top left
 
 def merc_to_cm(merc):
-    #merc is from bottom left
-    # we want to convert it to centimetres from the top left of its specific chunk
     chunk_x = math.floor((merc[0] - left_boundary) / CHUNK_SIZE)
-    chunk_y = math.floor((merc[1] - bottom_boundary) / CHUNK_SIZE)
+    chunk_y = math.floor((top_boundary - merc[1]) / CHUNK_SIZE)
     chunk_origin_x = left_boundary + chunk_x * CHUNK_SIZE
-    chunk_origin_y = bottom_boundary + chunk_y * CHUNK_SIZE
+    chunk_origin_y = top_boundary - chunk_y * CHUNK_SIZE
+
     local_x = merc[0] - chunk_origin_x
-    local_y = merc[1] - chunk_origin_y
-    # now local_x and local_y are in metres from the bottom left of the chunk
-    # convert to centimetres and flip y axis
-    local_x_cm = int(local_x * 100)
-    local_y_cm = int((CHUNK_SIZE - local_y) * 100)
-    return local_x_cm, local_y_cm
+    local_y = chunk_origin_y - merc[1] 
+
+    clamped_x_cm = max(0, min(int(local_x * 100), CHUNK_SIZE * 100))
+    clamped_y_cm = max(0, min(int(local_y * 100), CHUNK_SIZE * 100))
+    return clamped_x_cm, clamped_y_cm
 
 # --- FROM README ----
 # File beginning for a download region: A fixed length header
@@ -298,27 +300,31 @@ for chunk in chunks:
 manifest_format = "<IiiiiIII" # little endian, uint32, int32, int32, int32, uint32, uint32, uint32
 manifest_bytes = struct.pack(manifest_format, CONVERTER_VERSION, left_boundary, top_boundary, right_boundary, bottom_boundary, 32, 32 + len(chunks) * 16, 32 + len(chunks) * 16 + 16 * len(all_features))
 
-f = open(OUTPUT_FILE, "wb")
-f.write(manifest_bytes)
+with open(OUTPUT_FILE, "wb") as f:
+    f.write(manifest_bytes)
 
-chunk_format = "<iiII" # little endian, int32, int32, uint32, uint32
-for chunk in chunks:
-    chunk_bytes = struct.pack(chunk_format, chunk["x"], chunk["y"], chunk["features_offset"], chunk["features_length"])
-    f.write(chunk_bytes)
+    chunk_format = "<iiII" # little endian, int32, int32, uint32, uint32
+    for chunk in chunks:
+        chunk_bytes = struct.pack(chunk_format, chunk["x"], chunk["y"], chunk["features_offset"], chunk["features_length"])
+        f.write(chunk_bytes)
 
-feature_format = "<IIIHBc" #little ending, uint32 (feature id), uint32 (start_or_x), uint32 (len_or_y), uint16 (color), uint8 (significance), type (character)
+    feature_format = "<IIIHBc" #little ending, uint32 (feature id), uint32 (start_or_x), uint32 (len_or_y), uint16 (color), uint8 (significance), type (character)
 
-for feature in all_features:
-    if feature["type"] == "N":
-        continue
-        # we dont deal with single nodes yet, once we do we'll need to call merc_to_cm on their coords
-    else:
-        feature_bytes = struct.pack(feature_format, feature["id"], feature["start_or_x"], feature["len_or_y"], int.from_bytes(feature["color"], "little"), 0, feature["type"].encode("ascii"))
-        f.write(feature_bytes)
+    for feature in all_features:
+        if feature["type"] == "N":
+            cm = merc_to_cm((feature["start_or_x"], feature["len_or_y"]))
+            feature["start_or_x"] = cm[0]
+            feature["len_or_y"] = cm[1]
+            feature_bytes = struct.pack(feature_format, feature["id"], feature["start_or_x"], feature["len_or_y"], int.from_bytes(feature["color"], "little"), 0, feature["type"].encode("ascii"))
+            f.write(feature_bytes)
+            # we dont deal with single nodes yet, but it messes up the packing if we just dont include them
+        else:
+            feature_bytes = struct.pack(feature_format, feature["id"], feature["start_or_x"], feature["len_or_y"], int.from_bytes(feature["color"], "little"), 0, feature["type"].encode("ascii"))
+            f.write(feature_bytes)
 
-for coord in all_coords:
-    coord_bytes = struct.pack("<ii", *merc_to_cm(coord))
-    f.write(coord_bytes)
+    for coord in all_coords:
+        coord_bytes = struct.pack("<HH", *merc_to_cm(coord))
+        f.write(coord_bytes)
 
 
 
