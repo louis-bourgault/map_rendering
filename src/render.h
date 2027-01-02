@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include "display.h"
+#include <float.h>
 
 typedef struct map_info {
     uint32_t version;
@@ -18,13 +19,17 @@ typedef struct map_info {
 
 typedef struct {
     map_info_t map_info;
+    double tl_x; //in mercator metres
+    double tl_y;
+    double br_x;
+    double br_y;
     FILE *file;
 } map_t;
 
 typedef struct {
     int32_t tl_x;
     int32_t tl_y;
-    uint32_t features_offset;
+    uint32_t features_index;
     uint32_t features_count;
 } chunk_info_t;
 
