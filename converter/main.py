@@ -7,7 +7,7 @@ import os
 MAP_FILE = "/Users/louisb/Documents/code/map_rendering/converter/map.osm"
 CHUNK_SIZE=256
 CONVERTER_VERSION=1
-OUTPUT_FILE = "/Users/louisb/Documents/code/map_rendering/converter/output.map"
+OUTPUT_FILE = "/Users/louisb/Documents/code/map_rendering/output.map"
 
 reader = osmium.io.Reader(MAP_FILE, osmium.osm.osm_entity_bits.NOTHING)
 box = reader.header().box()

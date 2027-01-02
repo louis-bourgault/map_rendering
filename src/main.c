@@ -5,8 +5,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include "shapes.h"
+#include <stdio.h>
+
 
 int main() {
+
+    
     uint16_t buffer[240*240];
     Display display = {
         240, 240, buffer
